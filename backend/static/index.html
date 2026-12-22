@@ -1,0 +1,426 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quantile</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<style>
+:root{--bg:#f2f4f6;--card:#fff;--ink:#16252d;--mute:#5a6a72;--line:#dbe1e5;--accent:#0f5c6e;
+ --high:#a8261d;--highbg:#fbe6e3;--att:#7a5200;--attbg:#fdf0cf;--ok:#1b6a37;--okbg:#e2f2e7;--none:#e6eaed}
+@media(prefers-color-scheme:dark){:root{--bg:#10191e;--card:#18242b;--ink:#e6edf0;--mute:#9aabb3;--line:#2b3b44;--accent:#6cc4d6;
+ --high:#ff9d93;--highbg:#3a1f1d;--att:#f2c565;--attbg:#392d12;--ok:#8fd6a5;--okbg:#17301f;--none:#26343c}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Segoe UI",system-ui,sans-serif}
+header{display:flex;align-items:center;gap:12px;padding:12px 20px;background:var(--card);border-bottom:1px solid var(--line)}
+header b{font-size:18px;letter-spacing:.2px;color:var(--accent)}
+header .demo{font-size:12px;color:var(--mute);margin-left:auto}
+main{max-width:980px;margin:0 auto;padding:20px}
+h2{font-size:17px;margin:0 0 10px}h3{font-size:15px;margin:0 0 8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:14px}
+.row{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+.mute{color:var(--mute);font-size:13px}
+button{font:inherit;padding:8px 14px;border-radius:8px;border:1px solid var(--accent);background:var(--accent);color:#fff;cursor:pointer}
+button.ghost{background:none;color:var(--accent)}
+button:focus-visible,input:focus-visible,textarea:focus-visible,tr[tabindex]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+input,textarea{font:inherit;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+textarea{width:100%;min-height:90px}
+input[type=number]{width:90px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line)}
+th{color:var(--mute);font-weight:600;font-size:13px}
+tr.click{cursor:pointer}tr.click:hover{background:var(--bg)}
+.badge{display:inline-block;padding:2px 10px;border-radius:99px;font-size:13px;font-weight:600}
+.badge.high{background:var(--highbg);color:var(--high)}.badge.att{background:var(--attbg);color:var(--att)}
+.badge.ok{background:var(--okbg);color:var(--ok)}.badge.none{background:var(--none);color:var(--mute)}
+.ribbon{display:flex;gap:4px;margin:6px 0 2px}
+.ribbon div{flex:1;text-align:center;padding:6px 0;border-radius:6px;font-size:12px;font-weight:600}
+.ribbon .high{background:var(--highbg);color:var(--high)}.ribbon .att{background:var(--attbg);color:var(--att)}
+.ribbon .ok{background:var(--okbg);color:var(--ok)}.ribbon .none{background:var(--none);color:var(--mute)}
+.counts{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px}
+.counts .card{margin:0;flex:1;min-width:140px}.counts b{font-size:26px;display:block}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}
+label.f{display:flex;flex-direction:column;gap:3px;font-size:13px;color:var(--mute)}
+.note{border-left:3px solid var(--accent);padding:8px 12px;background:var(--bg);margin:8px 0;border-radius:0 8px 8px 0}
+.err{color:var(--high);white-space:pre-line}
+#login{max-width:340px;margin:60px auto}
+#login .card{display:flex;flex-direction:column;gap:10px}
+details summary{cursor:pointer;font-weight:600;padding:2px 0}
+.scroll{overflow-x:auto}
+.chart-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:14px;margin-bottom:14px}
+.chart-card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;min-width:0}
+.chart-wrap{position:relative;height:250px;max-width:100%}
+.chart-analysis{font-size:13px;color:var(--mute);margin:10px 0 0;line-height:1.5}
+.chart-empty{height:250px;display:grid;place-items:center;color:var(--mute);font-size:13px;text-align:center}
+@media(max-width:520px){.chart-wrap{height:220px}.chart-card{padding:12px}}
+</style>
+</head>
+<body>
+<header><b>Quantile</b><span id="who" class="mute"></span><button class="ghost" id="out" hidden>Log out</button>
+<span class="demo">Synthetic demo data</span></header>
+<main id="main"></main>
+<script>
+const $ = s => document.querySelector(s), main = $("#main");
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const num = v => v == null ? "–" : (+v).toFixed(1);
+const when = v => v ? new Date(v).toLocaleString() : "";
+let S = JSON.parse(sessionStorage.getItem("q") || "null");
+
+async function api(path, opt = {}) {
+  const r = await fetch(path, {...opt, headers: {"Content-Type": "application/json", ...(S ? {Authorization: "Bearer " + S.token} : {})},
+    body: opt.body ? JSON.stringify(opt.body) : undefined});
+  const d = await r.json().catch(() => ({}));
+  if (r.status === 401 && path !== "/login") { logout(); throw new Error("Session expired, log in again"); }
+  if (!r.ok) throw new Error(Array.isArray(d.detail) ? d.detail.join("\n") : (d.detail || "Something went wrong"));
+  return d;
+}
+const cls = t => t === "High" ? "high" : t === "Attention" ? "att" : t === "On track" ? "ok" : "none";
+const label = t => t === "High" ? "High priority" : t === "Attention" ? "Needs attention" : t || "No result";
+
+const badge = t => `<span class="badge ${cls(t)}">${label(t)}</span>`;
+
+// Chart instances are explicitly destroyed before dashboard content is replaced.
+let activeCharts = [];
+function clearCharts() {
+  activeCharts.forEach(chart => chart.destroy());
+  activeCharts = [];
+}
+function chartCard(title, id, analysisId) {
+  return `<section class="chart-card"><h3>${title}</h3>
+    <div class="chart-wrap"><canvas id="${id}" aria-label="${title}" role="img"></canvas></div>
+    <p class="chart-analysis" id="${analysisId}"></p></section>`;
+}
+function analysisText(id, message) {
+  const el = document.getElementById(id);
+  if (el) el.textContent = message;
+}
+function makeChart(id, config) {
+  const canvas = document.getElementById(id);
+  if (!canvas) return null;
+  if (typeof Chart === "undefined") {
+    const wrap = canvas.parentElement;
+    if (wrap) wrap.innerHTML = '<div class="chart-empty">Charts could not load. Check your internet connection and refresh.</div>';
+    return null;
+  }
+  const chart = new Chart(canvas, config);
+  activeCharts.push(chart);
+  return chart;
+}
+const chartColors = {
+  high: "#c6534b", attention: "#d7a63c", track: "#399568",
+  blue: "#287f9b", purple: "#8064a2", grey: "#8b989e"
+};
+const chartBaseOptions = {
+  responsive: true, maintainAspectRatio: false,
+  plugins: { legend: { position: "bottom", labels: { usePointStyle: true, boxWidth: 8 } } }
+};
+
+function drawCohortCharts(d) {
+  const students = Array.isArray(d.students) ? d.students : [];
+  const counts = d.counts || {};
+  const tiers = ["High", "Attention", "On track"];
+  const tierColors = [chartColors.high, chartColors.attention, chartColors.track];
+  const riskValues = tiers.map(t => Number(counts[t] || 0));
+  const total = riskValues.reduce((a, b) => a + b, 0);
+
+  makeChart("cohortRiskChart", {
+    type: "pie",
+    data: { labels: ["High priority", "Needs attention", "On track"],
+      datasets: [{ data: riskValues, backgroundColor: tierColors, borderWidth: 0 }] },
+    options: { ...chartBaseOptions, plugins: { ...chartBaseOptions.plugins,
+      legend: { position: "bottom" }, tooltip: { callbacks: {
+        label: ctx => `${ctx.label}: ${ctx.raw} student${ctx.raw === 1 ? "" : "s"}`
+      } } } }
+  });
+  analysisText("cohortRiskAnalysis", total
+    ? `${counts["High"] || 0} of ${total} students are high priority, ${counts["Attention"] || 0} need attention, and ${counts["On track"] || 0} are on track. Use the high-priority group for the first mentor review.`
+    : "No student risk classifications are available yet.");
+
+  const valid = students.filter(s => s && s.tier);
+  const avgByTier = tiers.map(t => {
+    const group = valid.filter(s => s.tier === t);
+    const att = group.map(s => Number(s.att)).filter(Number.isFinite);
+    const score = group.map(s => Number(s.score)).filter(Number.isFinite);
+    return {
+      tier: t === "High" ? "High priority" : t === "Attention" ? "Needs attention" : t,
+      attendance: att.length ? att.reduce((a,b)=>a+b,0) / att.length : null,
+      score: score.length ? score.reduce((a,b)=>a+b,0) / score.length : null,
+      n: group.length
+    };
+  });
+  makeChart("cohortAttendanceChart", {
+    type: "bar",
+    data: { labels: avgByTier.map(x => x.tier), datasets: [{
+      label: "Average attendance (%)",
+      data: avgByTier.map(x => x.attendance),
+      backgroundColor: tierColors, borderRadius: 6
+    }] },
+    options: { ...chartBaseOptions, scales: { y: { beginAtZero: true, suggestedMax: 100,
+      title: { display: true, text: "Attendance (%)" } } },
+      plugins: { ...chartBaseOptions.plugins, legend: { display: false } } }
+  });
+  const attendanceAvailable = avgByTier.some(x => x.attendance !== null);
+  analysisText("cohortAttendanceAnalysis", attendanceAvailable
+    ? avgByTier.map(x => x.attendance === null ? `${x.tier}: no attendance data` :
+      `${x.tier}: ${x.attendance.toFixed(1)}% average across ${x.n} student${x.n === 1 ? "" : "s"}`).join(" · ")
+    : "Attendance averages are not available in the cohort response.");
+
+  makeChart("cohortScoreChart", {
+    type: "bar",
+    data: { labels: avgByTier.map(x => x.tier), datasets: [{
+      label: "Average score",
+      data: avgByTier.map(x => x.score),
+      backgroundColor: [chartColors.high, chartColors.attention, chartColors.track],
+      borderRadius: 6
+    }] },
+    options: { ...chartBaseOptions, scales: { y: { beginAtZero: true,
+      title: { display: true, text: "Average score (API units)" } } },
+      plugins: { ...chartBaseOptions.plugins, legend: { display: false } } }
+  });
+  const scoreAvailable = avgByTier.some(x => x.score !== null);
+  analysisText("cohortScoreAnalysis", scoreAvailable
+    ? avgByTier.map(x => x.score === null ? `${x.tier}: no score data` :
+      `${x.tier}: ${x.score.toFixed(1)} average score`).join(" · ") +
+      ". Compare groups alongside their risk classifications; these are descriptive averages, not causes of risk."
+    : "Average scores are not available in the cohort response.");
+}
+
+function drawStudentCharts(d) {
+  const attendance = Array.isArray(d.attendance) ? d.attendance : [];
+  const assessments = Array.isArray(d.assessments) ? d.assessments : [];
+  const snapshots = Array.isArray(d.snapshots) ? d.snapshots : [];
+  const last = snapshots[snapshots.length - 1] || {};
+
+  const attendanceRows = attendance.filter(a => a.attendance_percentage != null &&
+    Number.isFinite(Number(a.attendance_percentage)));
+  makeChart("studentAttendanceChart", {
+    type: "bar",
+    data: { labels: attendanceRows.map(a => `F${a.fortnight}`), datasets: [{
+      label: "Attendance (%)",
+      data: attendanceRows.map(a => Number(a.attendance_percentage)),
+      backgroundColor: chartColors.blue, borderRadius: 6
+    }] },
+    options: { ...chartBaseOptions, scales: { y: { beginAtZero: true, suggestedMax: 100,
+      title: { display: true, text: "Attendance (%)" } } },
+      plugins: { ...chartBaseOptions.plugins, legend: { display: false } } }
+  });
+  if (attendanceRows.length) {
+    const vals = attendanceRows.map(a => Number(a.attendance_percentage));
+    const avg = vals.reduce((a,b)=>a+b,0) / vals.length;
+    const latest = attendanceRows[attendanceRows.length - 1];
+    analysisText("studentAttendanceAnalysis",
+      `Average recorded attendance is ${avg.toFixed(1)}% across ${attendanceRows.length} fortnight${attendanceRows.length === 1 ? "" : "s"}. Latest recorded attendance is ${Number(latest.attendance_percentage).toFixed(1)}% (F${latest.fortnight}).`);
+  } else analysisText("studentAttendanceAnalysis", "No attendance percentages are available yet.");
+
+  const bySubject = new Map();
+  assessments.forEach(a => {
+    const marks = Number(a.marks_obtained), max = Number(a.maximum_marks);
+    if (!a.subject_id || a.marks_obtained == null || !Number.isFinite(marks) ||
+        !Number.isFinite(max) || max <= 0) return;
+    if (!bySubject.has(a.subject_id)) bySubject.set(a.subject_id, { earned: 0, possible: 0, count: 0 });
+    const item = bySubject.get(a.subject_id);
+    item.earned += marks; item.possible += max; item.count += 1;
+  });
+  const subjectRows = [...bySubject.entries()].map(([name, v]) => ({
+    name, percent: 100 * v.earned / v.possible, count: v.count
+  }));
+  makeChart("studentAssessmentChart", {
+    type: "bar",
+    data: { labels: subjectRows.map(x => x.name), datasets: [{
+      label: "Marks earned (% of available marks)",
+      data: subjectRows.map(x => x.percent),
+      backgroundColor: chartColors.purple, borderRadius: 6
+    }] },
+    options: { ...chartBaseOptions, scales: { y: { beginAtZero: true, suggestedMax: 100,
+      title: { display: true, text: "Percentage of available marks" } } },
+      plugins: { ...chartBaseOptions.plugins, legend: { display: false } } }
+  });
+  if (subjectRows.length) {
+    const best = [...subjectRows].sort((a,b)=>b.percent-a.percent)[0];
+    const lowest = [...subjectRows].sort((a,b)=>a.percent-b.percent)[0];
+    analysisText("studentAssessmentAnalysis",
+      `Highest subject aggregate: ${best.name} (${best.percent.toFixed(1)}%). Lowest: ${lowest.name} (${lowest.percent.toFixed(1)}%). Percentages combine recorded marks over available marks within each subject; subjects with no entered marks are excluded.`);
+  } else analysisText("studentAssessmentAnalysis", "No completed assessment marks are available to compare by subject.");
+
+  const strengthLabels = ["Academic", "Creative", "Sports"];
+  const strengthValues = [last.academic, last.creative, last.sports].map(v =>
+    v == null || !Number.isFinite(Number(v)) ? 0 : Math.max(0, Number(v)));
+  const strengthTotal = strengthValues.reduce((a,b)=>a+b,0);
+  makeChart("studentStrengthChart", {
+    type: "pie",
+    data: { labels: strengthLabels, datasets: [{
+      data: strengthValues,
+      backgroundColor: [chartColors.blue, chartColors.purple, chartColors.attention],
+      borderWidth: 0
+    }] },
+    options: { ...chartBaseOptions, plugins: { ...chartBaseOptions.plugins,
+      tooltip: { callbacks: { label: ctx => `${ctx.label}: ${Number(ctx.raw).toFixed(1)}` } } } }
+  });
+  analysisText("studentStrengthAnalysis", strengthTotal
+    ? `Recorded profile: Academic ${strengthValues[0].toFixed(1)}, Creative ${strengthValues[1].toFixed(1)}, and Sports ${strengthValues[2].toFixed(1)}. Strongest area: ${last.strongest || "not specified"}. This chart compares the three recorded profile values; it is not a marks distribution.`
+    : "Strength profile values are not available yet.");
+
+  const riskRows = snapshots.filter(s => s.risk_probability != null &&
+    Number.isFinite(Number(s.risk_probability)));
+  makeChart("studentRiskChart", {
+    type: "bar",
+    data: { labels: riskRows.map(s => `F${s.fortnight}`), datasets: [{
+      label: "Model risk score",
+      data: riskRows.map(s => Number(s.risk_probability)),
+      backgroundColor: riskRows.map(s => s.tier === "High" ? chartColors.high :
+        s.tier === "Attention" ? chartColors.attention : chartColors.track),
+      borderRadius: 6
+    }] },
+    options: { ...chartBaseOptions, scales: { y: { beginAtZero: true,
+      title: { display: true, text: "Model risk score (as returned)" } } },
+      plugins: { ...chartBaseOptions.plugins, legend: { display: false } } }
+  });
+  analysisText("studentRiskAnalysis", riskRows.length
+    ? `The latest available model risk score is ${Number(riskRows[riskRows.length-1].risk_probability).toFixed(3)}. Bar colours reflect each snapshot's recorded tier. Interpret this as a screening signal for mentor review, not a diagnosis or a prediction of an individual outcome.`
+    : "No numeric model risk scores are available in the snapshot history.");
+}
+
+
+function logout() { sessionStorage.removeItem("q"); S = null; start(); }
+$("#out").onclick = logout;
+
+function start() {
+  $("#out").hidden = !S; $("#who").textContent = S ? S.name : "";
+  if (!S) return showLogin();
+  S.role === "student" ? loadStudent("/me") : loadCohort();
+}
+
+function showLogin() {
+  main.innerHTML = `
+    <div id="login">
+      <h2>Log in</h2>
+      <div class="card">
+        <label class="f">Email
+          <input id="em" type="email" autocomplete="username">
+        </label>
+        <label class="f">Password
+          <input id="pw" type="password" autocomplete="current-password">
+        </label>
+        <button id="go">Log in</button>
+        <div id="le" class="err"></div>
+      </div>
+    </div>`;
+
+  const email = $("#em");
+  const password = $("#pw");
+  const button = $("#go");
+
+  const go = async () => {
+    try {
+      const result = await api("/login", {
+        method: "POST",
+        body: {
+          email: email.value.trim(),
+          password: password.value
+        }
+      });
+
+      S = result;
+      sessionStorage.setItem("q", JSON.stringify(S));
+      start();
+    } catch (e) {
+      $("#le").textContent = e.message;
+    }
+  };
+
+  button.addEventListener("click", go);
+  password.addEventListener("keydown", e => {
+    if (e.key === "Enter") go();
+  });
+}
+async function loadCohort() {
+  const d = await api("/students"), c = d.counts;
+  clearCharts();
+  main.innerHTML = `<h2>All students</h2><div class="counts">
+    ${["High","Attention","On track"].map(t => `<div class="card"><b>${c[t]}</b>${badge(t)}</div>`).join("")}</div>
+    <div class="chart-grid">
+      ${chartCard("Student risk distribution", "cohortRiskChart", "cohortRiskAnalysis")}
+      ${chartCard("Average attendance by risk group", "cohortAttendanceChart", "cohortAttendanceAnalysis")}
+      ${chartCard("Average score by risk group", "cohortScoreChart", "cohortScoreAnalysis")}
+    </div>
+    <div class="card scroll"><table><tr><th>ID</th><th>Name</th><th>Status</th><th>Risk score</th><th>Attendance</th><th>Avg score</th><th>Strongest</th><th>Comment</th></tr>
+    ${d.students.map(s => `<tr class="click" tabindex="0" data-id="${esc(s.student_id)}"><td>${esc(s.student_id)}</td><td>${esc(s.full_name)}</td>
+      <td>${badge(s.tier)} <span class="mute">F${s.fortnight}${s.changed ? ", was " + esc(s.tier5) : ""}</span></td>
+      <td>${s.p6 ?? s.p5 ?? "–"}</td><td>${num(s.att)}%</td><td>${num(s.score)}</td><td>${esc(s.strongest)}</td>
+      <td>${s.has_comment ? (s.seen_at ? "Read" : "Sent") : ""}</td></tr>`).join("")}</table></div>`;
+  drawCohortCharts(d);
+  main.querySelectorAll("tr.click").forEach(r => {
+    const open = () => loadStudent("/students/" + r.dataset.id);
+    r.onclick = open; r.onkeydown = e => e.key === "Enter" && open();
+  });
+}
+
+async function loadStudent(base) {
+  try { render(await api(base + "/dashboard"), base); }
+  catch (e) { main.innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+}
+
+function render(d, base) {
+  clearCharts();
+  const mentor = S.role === "mentor", sn = d.snapshots, last = sn[sn.length - 1] || {};
+  const ribbon = [1,2,3,4,5,6].map(k => { const s = sn.find(x => x.fortnight === k);
+    return `<div class="${s ? cls(s.tier) : "none"}" title="${s ? label(s.tier) : "not yet"}">F${k}</div>`; }).join("");
+  const c = d.comment, f6 = d.f6;
+  main.innerHTML = `
+  ${mentor ? `<button class="ghost" id="back">All students</button>` : ""}
+  <h2 style="margin-top:10px">${esc(d.student.full_name)} <span class="mute">${esc(d.student.student_id)}</span></h2>
+  <div class="card"><div class="row">${badge(last.tier)}<span class="mute">Fortnight ${last.fortnight ?? "–"}
+    ${last.risk_probability != null ? " · model risk score " + last.risk_probability : ""}</span></div>
+    ${last.status === "provisional" && last.fortnight === 6 ? `<div class="note">Provisional: still missing ${esc(last.missing_inputs)}. Gaps are filled with typical values until entered.</div>` : ""}
+    ${last.reasons ? `<p>${esc(last.reasons)}</p>` : `<p class="mute">Nothing stands out right now.</p>`}
+    <div class="mute">Automatic result. It suggests who may benefit from a check-in and needs a mentor's review.</div>
+    <div class="ribbon">${ribbon}</div></div>
+  <div class="chart-grid">
+    ${chartCard("Attendance by fortnight", "studentAttendanceChart", "studentAttendanceAnalysis")}
+    ${chartCard("Assessment performance by subject", "studentAssessmentChart", "studentAssessmentAnalysis")}
+    ${chartCard("Strength profile", "studentStrengthChart", "studentStrengthAnalysis")}
+    ${chartCard("Model risk score history", "studentRiskChart", "studentRiskAnalysis")}
+  </div>
+  <div class="card"><h3>Mentor comment</h3>${mentor ? `
+    ${c && c.result_changed ? `<div class="note">The result changed after this comment was written.</div>` : ""}
+    <textarea id="ct" placeholder="Write your own comment on the fortnight 6 result">${esc(c ? c.comment : "")}</textarea>
+    <div class="row"><button id="cs">Save comment</button><span id="cm" class="mute">${c ? "Saved " + when(c.written_at) + (c.seen_at ? ", read by student" : ", not read yet") : ""}</span></div>`
+    : c ? `<p>${esc(c.comment)}</p><div class="mute">From your mentor, ${when(c.written_at)}</div>` : `<p class="mute">No comment yet.</p>`}</div>
+  ${d.closed ? `<div class="note">The semester is closed. Fortnight 6 can no longer be changed.</div>` : `
+  <div class="card"><h3>Fortnight 6 entries</h3>
+    <div class="grid"><label class="f">Hours attended (out of ${f6.scheduled_hours})
+      <input type="number" id="a6" min="0" max="${f6.scheduled_hours}" value="${f6.attended_hours ?? ""}"></label>
+    ${f6.items.map(i => `<label class="f">${esc(i.subject_id)} ${esc(i.assessment_type)} (out of ${i.max})
+      <input type="number" class="m6" step="0.5" min="0" max="${i.max}" data-s="${esc(i.subject_id)}" data-t="${esc(i.assessment_type)}" value="${i.marks ?? ""}"></label>`).join("")}</div>
+    <div class="row" style="margin-top:12px"><button id="sv">Save and recalculate</button><span id="f6m" class="err"></span></div></div>`}
+  <div class="card"><details><summary>Attendance by fortnight</summary><div class="scroll"><table><tr><th>Fortnight</th><th>Attended</th><th>Scheduled</th><th>%</th></tr>
+    ${d.attendance.map(a => `<tr><td>${a.fortnight}</td><td>${a.attended_hours}</td><td>${a.scheduled_hours}</td><td>${num(a.attendance_percentage)}</td></tr>`).join("")}</table></div></details></div>
+  <div class="card"><details><summary>Marks</summary><div class="scroll"><table><tr><th>Subject</th><th>Assessment</th><th>Fortnight</th><th>Marks</th><th>Status</th></tr>
+    ${d.assessments.map(a => `<tr><td>${esc(a.subject_id)}</td><td>${esc(a.assessment_type)}</td><td>${a.fortnight}</td><td>${a.marks_obtained} / ${a.maximum_marks}</td><td>${a.submission_status === "Not Applicable" ? "" : esc(a.submission_status)}</td></tr>`).join("")}</table></div></details></div>
+  <div class="card"><details><summary>Strengths and activities</summary>
+    <p>Academic ${num(last.academic)} · Creative ${num(last.creative)} · Sports ${num(last.sports)} (strongest: ${esc(last.strongest)})</p>
+    ${d.engagement.length ? `<table><tr><th>Fortnight</th><th>Activity</th><th>Category</th><th>Outcome</th></tr>${d.engagement.map(e => `<tr><td>${e.fortnight}</td><td>${esc(e.activity_title)}</td><td>${esc(e.category)}</td><td>${esc(e.outcome)}</td></tr>`).join("")}</table>` : `<p class="mute">No activities recorded yet.</p>`}</details></div>`;
+  drawStudentCharts(d);
+  if (mentor) $("#back").onclick = loadCohort;
+  if ($("#sv")) $("#sv").onclick = () => saveF6(base);
+  if ($("#cs")) $("#cs").onclick = async () => {
+    try { await api(base + "/comment", {method: "PUT", body: {comment: $("#ct").value}}); await loadStudent(base); }
+    catch (e) { $("#cm").textContent = e.message; $("#cm").className = "err"; }
+  };
+}
+
+async function saveF6(base) {
+  const m = $("#f6m"); m.textContent = "Saving…";
+  try {
+    const h = $("#a6").value;
+    if (h !== "") await api(base + "/fn6/attendance", {method: "PUT", body: {attended_hours: parseInt(h, 10)}});
+    const items = [...document.querySelectorAll(".m6")].filter(i => i.value !== "").map(i =>
+      ({subject_id: i.dataset.s, assessment_type: i.dataset.t, marks_obtained: parseFloat(i.value)}));
+    if (items.length) await api(base + "/fn6/assessments", {method: "PUT", body: {assessments: items}});
+    await loadStudent(base);
+  } catch (e) { m.textContent = e.message; }
+}
+start();
+</script>
+</body>
+</html>
