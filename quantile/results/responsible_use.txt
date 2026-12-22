@@ -1,6 +1,0 @@
-Data is synthetic; results say nothing about accuracy on real students.
-Demographic fairness was NOT assessed: the data has no demographic fields.
-The attendance-band audit is a consistency check only.
-Live results with missing inputs are provisional: gaps are filled with typical values.
-Every flag needs mentor review. Not for grading or discipline.
-student_reports.csv is pseudonymous, not anonymous: restrict access by role.
