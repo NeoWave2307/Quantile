@@ -1,0 +1,9 @@
+subject_id,avg_percentage,non_submission_rate
+AI,70.905,0.076
+AI_LAB,75.286,0.071
+BT,69.298,0.09
+CN,68.655,0.086
+CN_LAB,77.143,0.057
+LR,68.429,0.11
+SE,69.548,0.086
+SE_LAB,70.0,0.129
