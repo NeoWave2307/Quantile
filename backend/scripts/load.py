@@ -11,6 +11,10 @@ DROP TABLE IF EXISTS risk_snapshots, engagement, assessments, attendance,
 DROP VIEW IF EXISTS final_results;
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
+
+
+
+
 CREATE TABLE users (
   user_id SERIAL PRIMARY KEY, email TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL,
   role TEXT NOT NULL CHECK (role IN ('student','mentor')), full_name TEXT NOT NULL);
