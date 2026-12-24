@@ -1,52 +1,57 @@
-from contextlib import contextmanager
+"""DynamoDB helpers. Numbers come back as int/float, not Decimal."""
+import threading
+from decimal import Decimal
 
-import pandas as pd
-import psycopg2.extensions as ext
-from psycopg2.extras import RealDictCursor
-from psycopg2.pool import ThreadedConnectionPool
+import boto3
 
 from . import config
 
-# NUMERIC columns come back as float, not Decimal
-ext.register_type(ext.new_type(ext.DECIMAL.values, "DEC2FLOAT",
-                               lambda v, c: float(v) if v is not None else None))
-_pool = None
+_local = threading.local()      # boto3 resources must not be shared between threads
 
 
-def pool():
-    global _pool
-    if _pool is None:
-        if not config.DB_DSN:
-            raise RuntimeError("Set the QUANTILE_DB environment variable (database connection string).")
-        _pool = ThreadedConnectionPool(1, 8, config.DB_DSN)
-    return _pool
+def table(key):
+    if not hasattr(_local, "db"):
+        _local.db = boto3.session.Session(region_name=config.AWS_REGION).resource("dynamodb")
+    return _local.db.Table(config.TABLES[key])
 
 
-@contextmanager
-def cursor():
-    """One transaction: commits on success, rolls back on any error."""
-    con = pool().getconn()
-    try:
-        with con.cursor(cursor_factory=RealDictCursor) as cur:
-            yield cur
-        con.commit()
-    except Exception:
-        con.rollback()
-        raise
-    finally:
-        pool().putconn(con)
+def plain(v):
+    if isinstance(v, Decimal):
+        return int(v) if v == v.to_integral_value() else float(v)
+    if isinstance(v, dict):
+        return {k: plain(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [plain(x) for x in v]
+    return v
 
 
-def rows(sql, params=()):
-    with cursor() as cur:
-        cur.execute(sql, params)
-        return cur.fetchall() if cur.description else []
+def get(name, **key):
+    """One item by its full key, or None."""
+    item = table(name).get_item(Key=key, ConsistentRead=True).get("Item")
+    return plain(item) if item else None
 
 
-def frame(sql, params, columns):
-    return pd.DataFrame(rows(sql, params), columns=columns)
+def _all(call, kw):
+    """Follow pagination: one call returns at most 1 MB."""
+    items = []
+    while True:
+        r = call(**kw)
+        items += r["Items"]
+        if "LastEvaluatedKey" not in r:
+            return plain(items)
+        kw["ExclusiveStartKey"] = r["LastEvaluatedKey"]
+
+
+def query(name, **kw):
+    return _all(table(name).query, kw)
+
+
+def scan(name, **kw):
+    return _all(table(name).scan, kw)
 
 
 def semester_closed():
-    """The semester counts as closed once any fortnight-7 row exists."""
-    return rows("SELECT EXISTS(SELECT 1 FROM attendance WHERE fortnight = 7) AS c")[0]["c"]
+    state = get("state", pk=f"SEMESTER#{config.SEMESTER_ID}", sk="STATE")
+    if state is None:
+        raise RuntimeError("Semester state item is missing: run scripts/dynamo_load.py")
+    return bool(state["closed"])

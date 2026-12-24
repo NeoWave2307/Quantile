@@ -1,9 +1,9 @@
 fastapi
 uvicorn
-psycopg2-binary
+boto3
+bcrypt
 pandas
 numpy
-scikit-learn
+scikit-learn==1.9.1
 joblib
 pyjwt
-boto3

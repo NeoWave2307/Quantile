@@ -1,5 +1,6 @@
 import datetime as dt
 
+import bcrypt
 import jwt
 from fastapi import Depends, Header, HTTPException
 
@@ -7,17 +8,15 @@ from . import config, db
 
 
 def login(email, password):
-    r = db.rows("""SELECT u.user_id, u.role, u.full_name, s.student_id
-                   FROM users u LEFT JOIN students s ON s.user_id = u.user_id
-                   WHERE u.email = %s AND u.password_hash = crypt(%s, u.password_hash)""",
-                (email.strip().lower(), password))
-    if not r:
+    email, secret = email.strip().lower(), password.encode()
+    u = db.get("users", email=email) if email else None
+    # bcrypt only accepts up to 72 bytes
+    if not u or len(secret) > 72 or not bcrypt.checkpw(secret, u["password_hash"].encode()):
         raise HTTPException(401, "Wrong email or password")
-    u = r[0]
-    token = jwt.encode({"uid": u["user_id"], "role": u["role"], "sid": u["student_id"],
+    token = jwt.encode({"uid": u["user_id"], "role": u["role"], "sid": u.get("student_id"),
                         "exp": dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=12)},
                        config.SECRET, algorithm="HS256")
-    return {"token": token, "role": u["role"], "name": u["full_name"], "student_id": u["student_id"]}
+    return {"token": token, "role": u["role"], "name": u["full_name"], "student_id": u.get("student_id")}
 
 
 def current_user(authorization: str = Header(default="")):
