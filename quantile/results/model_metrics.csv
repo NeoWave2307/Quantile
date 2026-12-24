@@ -1,7 +1,0 @@
-fortnight,method,tier_recall,tier_precision,students_flagged,roc_auc,pr_auc,recall,precision
-1,rules only,0.45,0.409,22.0,,,,
-2,rules only,0.45,0.375,24.0,,,,
-3,rules only,0.45,0.391,23.0,,,,
-4,model + rules,0.9,0.419,43.0,0.852,0.775,0.79,0.597
-5,model + rules,0.95,0.432,44.0,0.893,0.854,0.755,0.707
-6,model (not yet live),,,,0.937,0.913,0.802,0.777
