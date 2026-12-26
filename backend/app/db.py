@@ -25,6 +25,11 @@ def plain(v):
     return v
 
 
+def dec(v):
+    """boto3 rejects float: store numbers as Decimal."""
+    return Decimal(str(v)) if isinstance(v, float) else v
+
+
 def get(name, **key):
     """One item by its full key, or None."""
     item = table(name).get_item(Key=key, ConsistentRead=True).get("Item")

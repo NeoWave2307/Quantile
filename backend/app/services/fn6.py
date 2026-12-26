@@ -7,11 +7,18 @@ from . import comments, data_access as da, scoring
 P, SCHEMA = scoring.P, scoring.SCHEMA
 
 
-def _run(sid, entry):
+STATUSES = {"Submitted", "Not Submitted", "Not Applicable"}
+
+
+def _check_open(sid):
     if db.semester_closed():
         raise HTTPException(409, "The semester is closed, fortnight 6 can no longer be changed")
-    if not db.rows("SELECT 1 FROM students WHERE student_id = %s", (sid,)):
+    if not db.get("students", student_id=sid):
         raise HTTPException(404, "Unknown student")
+
+
+def _run(sid, entry):
+    _check_open(sid)
     a, s, errors = P.entries_to_rows([{"student_id": sid, **entry}], SCHEMA, {sid})
     if errors:
         raise HTTPException(422, errors)
@@ -28,26 +35,36 @@ def submit_assessments(sid, items):
     for i in items:   # exams have no submission status
         if i["assessment_type"] not in submittable:
             i["submission_status"] = "Not Applicable"
+        if i["submission_status"] not in STATUSES:
+            raise HTTPException(422, f"Unknown submission status: {i['submission_status']}")
     return _run(sid, {"assessments": items})
 
 
+def submit_engagement(sid, title, category, outcome):
+    _check_open(sid)
+    da.add_engagement(sid, title, category, outcome)
+    return scoring.compute_snapshot(sid)
+
+
 def dashboard(sid, student_view):
-    info = db.rows("SELECT s.student_id, u.full_name FROM students s JOIN users u USING (user_id) "
-                   "WHERE s.student_id = %s", (sid,))
+    info = db.get("students", student_id=sid)
     if not info:
         raise HTTPException(404, "Unknown student")
-    att = db.rows("SELECT fortnight, scheduled_hours, attended_hours, attendance_percentage FROM attendance "
-                  "WHERE student_id = %s AND fortnight <= 6 ORDER BY fortnight", (sid,))
-    ass = db.rows("SELECT subject_id, subject_type, assessment_type, fortnight, marks_obtained, maximum_marks, "
-                  "percentage, submission_status FROM assessments WHERE student_id = %s AND fortnight <= 6 "
-                  "ORDER BY fortnight, subject_id, assessment_type", (sid,))
-    eng = db.rows("SELECT fortnight, activity_title, category, outcome, engagement_points FROM engagement "
-                  "WHERE student_id = %s AND fortnight <= 6 ORDER BY fortnight", (sid,))
+
+    def pick(rows, cols, order):
+        return [{c: r.get(c) for c in cols} for r in sorted(rows, key=lambda r: [r[k] for k in order])]
+
+    att, ass, eng = da.records(sid)
+    att = pick(att, ["fortnight", "scheduled_hours", "attended_hours", "attendance_percentage"], ["fortnight"])
+    ass = pick(ass, ["subject_id", "subject_type", "assessment_type", "fortnight", "marks_obtained",
+                     "maximum_marks", "percentage", "submission_status"],
+               ["fortnight", "subject_id", "assessment_type"])
+    eng = pick(eng, ["fortnight", "activity_title", "category", "outcome", "engagement_points"], ["fortnight"])
     done = {(r["subject_id"], r["assessment_type"]): r for r in ass if r["fortnight"] == 6}
     items = [{"subject_id": s, "assessment_type": t, "max": SCHEMA["max_marks"][t],
               "marks": done.get((s, t), {}).get("marks_obtained")} for s, t in SCHEMA["expected"]]
     f6 = next((r for r in att if r["fortnight"] == 6), None)
-    return {"student": info[0], "closed": db.semester_closed(),
+    return {"student": {"student_id": sid, "full_name": info["full_name"]}, "closed": db.semester_closed(),
             "attendance": att, "assessments": ass, "engagement": eng,
             "snapshots": da.snapshots(sid),
             "f6": {"scheduled_hours": SCHEMA["scheduled_hours"],
